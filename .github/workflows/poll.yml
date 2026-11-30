@@ -91,7 +91,8 @@ jobs:
                       feed["pending"].append({"chat": cid, "title": title, "type": chat.get("type", "")})
                       pending_chats.add(cid)
                   held += 1
-                  continue
+                  break  # never confirm past a held update: stop the batch here so held
+                  # updates (and everything after them) redeliver next run
               new_offset = uid + 1
 
               # forum topic registry
