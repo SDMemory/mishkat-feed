@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>موسوعة مشكاة العلم — المعروض الآن</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0 0 48px;
+    font-family: "Noto Naskh Arabic", "Amiri", "Traditional Arabic", serif;
+    background: #f7f4ee; color: #1f2a24; line-height: 1.9;
+  }
+  header {
+    background: #14532d; color: #fff; padding: 18px 16px 14px; text-align: center;
+  }
+  header h1 { margin: 0; font-size: 1.35rem; }
+  header p { margin: 4px 0 0; font-size: .85rem; opacity: .85; }
+  .bar {
+    position: sticky; top: 0; z-index: 5; background: #f7f4ee;
+    padding: 10px 14px; border-bottom: 1px solid #e2dccb;
+  }
+  #q {
+    width: 100%; padding: 10px 14px; font-size: 1rem; font-family: inherit;
+    border: 1px solid #cbbf9f; border-radius: 10px; background: #fff;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 0 14px; }
+  h2 {
+    font-size: 1.1rem; color: #14532d; margin: 22px 0 8px;
+    border-bottom: 2px solid #d9cfae; padding-bottom: 4px;
+  }
+  h2 .n { font-size: .8rem; color: #8a7c52; font-weight: normal; }
+  .card {
+    background: #fff; border: 1px solid #e7dfc9; border-radius: 10px;
+    padding: 10px 14px; margin: 8px 0; font-size: 1.02rem; white-space: pre-wrap;
+  }
+  .card .d { display: block; font-size: .75rem; color: #a1905e; margin-top: 6px; }
+  .empty { text-align: center; color: #8a7c52; margin-top: 40px; }
+  #err { text-align: center; color: #9b2226; margin-top: 40px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>موسوعة مشكاة العلم</h1>
+  <p>المحتوى المستورَد حتى الآن — معاينة مباشرة من الأرشيف</p>
+</header>
+<div class="bar"><input id="q" type="search" placeholder="ابحث في الأذكار والنصوص…"></div>
+<main id="m"><p class="empty">جارٍ التحميل…</p></main>
+<p id="err">تعذّر تحميل الأرشيف الآن. حاول بعد قليل.</p>
+<script>
+const AR = "٠١٢٣٤٥٦٧٨٩";
+const ar = n => String(n).replace(/\d/g, d => AR[d]);
+const hasArabic = t => /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(t || "");
+const norm = t => (t || "").replace(/\s+/g, " ").trim();
+
+const KINDS = ["أذكار بعد الصلاة", "أذكار النوم", "أذكار الصباح", "أذكار المساء", "أذكار أخرى"];
+function adhkarKind(t) {
+  if (t.includes("بعد الصلاة") || t.includes("بعد السلام") || t.includes("أذكار الصلاة") || t.includes("أدعية الصلاة")) return KINDS[0];
+  if (t.includes("النوم") || t.includes("المنام")) return KINDS[1];
+  if (t.includes("الصباح")) return KINDS[2];
+  if (t.includes("المساء")) return KINDS[3];
+  return KINDS[4];
+}
+function isAdhkar(p) {
+  const head = (p.text || "").slice(0, 80), tn = p.tname || "";
+  return tn.includes("أذكار") || tn.includes("اذكار") || head.includes("أذكار") || head.includes("اذكار");
+}
+
+fetch("feed.json", {cache: "no-store"}).then(r => {
+  if (!r.ok) throw 0;
+  return r.json();
+}).then(d => {
+  // skip junk (no Arabic, no media) and drop texts sent twice (keep first)
+  const seen = new Set(), posts = [];
+  for (const p of (d.posts || [])) {
+    if (!p.text || !hasArabic(p.text)) continue;
+    const k = norm(p.text);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    posts.push(p);
+  }
+  const groups = new Map(KINDS.map(k => [k, []]));
+  const other = [];
+  for (const p of posts) {
+    if (isAdhkar(p)) groups.get(KINDS.includes(p.tname) ? p.tname : adhkarKind(p.text)).push(p);
+    else other.push(p);
+  }
+  for (const g of groups.values()) g.sort((a, b) => a.id - b.id);
+  other.sort((a, b) => b.id - a.id);
+
+  const m = document.getElementById("m");
+  m.innerHTML = "";
+  if (!posts.length) { m.innerHTML = '<p class="empty">لا يوجد محتوى بعد.</p>'; return; }
+  for (const k of KINDS) {
+    const g = groups.get(k);
+    if (!g.length) continue;
+    const h = document.createElement("h2");
+    h.innerHTML = k + ' <span class="n">(' + ar(g.length) + ")</span>";
+    m.appendChild(h);
+    for (const p of g) m.appendChild(card(p));
+  }
+  if (other.length) {
+    const h = document.createElement("h2");
+    h.innerHTML = 'منشورات أخرى <span class="n">(' + ar(other.length) + ")</span>";
+    m.appendChild(h);
+    for (const p of other) m.appendChild(card(p));
+  }
+}).catch(() => {
+  document.getElementById("m").innerHTML = "";
+  document.getElementById("err").style.display = "block";
+});
+
+function card(p) {
+  const c = document.createElement("div");
+  c.className = "card";
+  c.dataset.t = norm(p.text);
+  c.textContent = p.text;
+  const d = document.createElement("span");
+  d.className = "d";
+  d.textContent = (p.date || "").slice(0, 10).replace(/\d/g, ch => AR[ch]);
+  c.appendChild(d);
+  return c;
+}
+
+document.getElementById("q").addEventListener("input", e => {
+  const q = norm(e.target.value);
+  document.querySelectorAll(".card").forEach(c => {
+    c.style.display = !q || c.dataset.t.includes(q) ? "" : "none";
+  });
+});
+</script>
+</body>
+</html>
