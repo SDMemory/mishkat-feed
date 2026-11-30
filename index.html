@@ -117,6 +117,7 @@ function card(p) {
   c.textContent = p.text;
   const d = document.createElement("span");
   d.className = "d";
+  d.setAttribute("dir", "ltr");
   d.textContent = (p.date || "").slice(0, 10).replace(/\d/g, ch => AR[ch]);
   c.appendChild(d);
   return c;
