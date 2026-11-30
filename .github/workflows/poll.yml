@@ -72,23 +72,44 @@ jobs:
               deduped.append(p)
           feed["posts"] = deduped
 
-          # section detection for text posts (mirrors the app's rules): the marker is
-          # in the opening words; marker-less numbered items inherit the series
+          # section detection for text posts (mirrors the app's rules): the marker
+          # is in the opening words; marker-less numbered items inherit the series.
+          # Adhkar resolve to their sub-section so numbered items land correctly.
+          ADHKAR_KINDS = ("أذكار بعد الصلاة", "أذكار النوم", "أذكار الصباح", "أذكار المساء", "أذكار أخرى")
+
+          def adhkar_kind(t):
+              if "بعد الصلاة" in t or "بعد السلام" in t or "أذكار الصلاة" in t or "أدعية الصلاة" in t:
+                  return ADHKAR_KINDS[0]
+              if "النوم" in t or "المنام" in t:
+                  return ADHKAR_KINDS[1]
+              if "الصباح" in t:
+                  return ADHKAR_KINDS[2]
+              if "المساء" in t:
+                  return ADHKAR_KINDS[3]
+              return ADHKAR_KINDS[4]
+
           def detect_section(text):
               head = (text or "")[:80]
               if "أذكار" in head or "اذكار" in head:
-                  return "أذكار"
+                  return adhkar_kind(text)
               if "خطبة" in head or "خطب" in head:
                   return "خطب"
               if "الدرس" in head or "دروس" in head:
                   return "دروس"
               return ""
 
+          # re-derive tname for every stored post (posts are chronological): heals
+          # older records and carries series context; series inheritance is a DM
+          # (ingestion-channel) behavior, group posts stand on their own words
           last_section = {}
-          for p in reversed(feed["posts"]):  # newest first: first hit wins
+          for p in feed["posts"]:
               cid0 = str(p.get("chat", ""))
-              if cid0 not in last_section and p.get("tname"):
-                  last_section[cid0] = p["tname"]
+              sec = detect_section(p.get("text", ""))
+              if not sec and not cid0.startswith("-"):
+                  sec = last_section.get(cid0, "")
+              p["tname"] = sec
+              if sec:
+                  last_section[cid0] = sec
 
           def api(method, **params):
               url = "https://api.telegram.org/bot%s/%s" % (TOKEN, method)
@@ -177,7 +198,7 @@ jobs:
               used_ids.add(rec_id)
 
               tname = detect_section(text)
-              if not tname:
+              if not tname and is_dm:
                   tname = last_section.get(cid, "")  # numbered series continuation
               if tname:
                   last_section[cid] = tname
