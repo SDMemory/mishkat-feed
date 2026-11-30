@@ -1,0 +1,151 @@
+name: mishkat-feed
+# Polls the feed bot via getUpdates and appends posts into feed.json (served free
+# on GitHub Pages). Photos are downloaded into files/ because Telegram file URLs
+# would leak the bot token; videos are marked but not stored (they duplicate the
+# channel's videos, which the app already plays). The bot token lives only in
+# repo secrets — never in the repo, never in the feed, never in the app.
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # every 15 min; GitHub may delay, still far inside 24h retention
+  workflow_dispatch:          # manual "Run workflow" button
+
+permissions:
+  contents: write
+
+concurrency: mishkat-feed
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Poll bot and update feed.json
+        env:
+          MISHKAT_BOT_TOKEN: ${{ secrets.MISHKAT_BOT_TOKEN }}
+          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}  # e.g. "-100123...,987654..."
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, sys, urllib.request, urllib.parse, datetime
+
+          TOKEN = os.environ.get("MISHKAT_BOT_TOKEN", "").strip()
+          ALLOWED = {c.strip() for c in os.environ.get("ALLOWED_CHAT_IDS", "").split(",") if c.strip()}
+          if not TOKEN:
+              print("no token secret set; nothing to do"); sys.exit(0)
+
+          FEED = "feed.json"
+          feed = {"v": 1, "offset": 0, "updated": "", "topics": {}, "pending": [], "posts": []}
+          if os.path.exists(FEED):
+              with open(FEED, encoding="utf-8") as f:
+                  feed = json.load(f)
+          feed.setdefault("pending", [])
+          os.makedirs("files", exist_ok=True)
+
+          def api(method, **params):
+              url = "https://api.telegram.org/bot%s/%s" % (TOKEN, method)
+              data = urllib.parse.urlencode(params).encode()
+              with urllib.request.urlopen(url, data=data, timeout=60) as r:
+                  return json.load(r)
+
+          def download_photo(file_id, out_name):
+              try:
+                  info = api("getFile", file_id=file_id)
+                  fp = info.get("result", {}).get("file_path", "")
+                  if not fp:
+                      return ""
+                  url = "https://api.telegram.org/file/bot%s/%s" % (TOKEN, fp)
+                  with urllib.request.urlopen(url, timeout=120) as r:
+                      data = r.read(6 * 1024 * 1024)
+                  if len(data) > 5 * 1024 * 1024:
+                      return ""
+                  with open(os.path.join("files", out_name), "wb") as f:
+                      f.write(data)
+                  return "files/" + out_name
+              except Exception as e:
+                  print("photo download failed: %s" % type(e).__name__)
+                  return ""
+
+          resp = api("getUpdates", offset=feed["offset"], limit=100, timeout=0)
+          if not resp.get("ok"):
+              print("getUpdates not ok; stopping"); sys.exit(1)
+
+          updates = resp.get("result", [])
+          seen_keys = {(str(p.get("chat")), p.get("id"), p.get("src", "")) for p in feed["posts"]}
+          pending_chats = {str(c.get("chat")) for c in feed["pending"]}
+          added, held = 0, 0
+          new_offset = feed["offset"]
+
+          for u in updates:
+              uid = u.get("update_id", 0)
+              msg = u.get("message") or u.get("channel_post")
+              if not msg:
+                  new_offset = uid + 1  # service/system update: confirm and skip
+                  continue
+              chat = msg.get("chat", {})
+              cid = str(chat.get("id", ""))
+              if cid not in ALLOWED:
+                  # hold: do NOT confirm this or later updates; they redeliver after the
+                  # chat id is added to ALLOWED_CHAT_IDS (inside the 24h window)
+                  title = chat.get("title") or (chat.get("first_name", "") + " " + (chat.get("last_name") or "")).strip()
+                  if cid not in pending_chats:
+                      feed["pending"].append({"chat": cid, "title": title, "type": chat.get("type", "")})
+                      pending_chats.add(cid)
+                  held += 1
+                  continue
+              new_offset = uid + 1
+
+              # forum topic registry
+              ftc = msg.get("forum_topic_created")
+              if ftc and msg.get("message_thread_id") is not None:
+                  feed["topics"][str(msg["message_thread_id"])] = ftc.get("name", "")
+                  continue
+
+              fo = msg.get("forward_origin") or {}
+              src = "forward" if fo else "group"
+              rec_id = fo.get("message_id") or msg.get("message_id")
+              rec_date = fo.get("date") or msg.get("date", 0)
+              key = (cid, rec_id, src)
+              if key in seen_keys:
+                  continue
+              seen_keys.add(key)
+
+              text = msg.get("text") or msg.get("caption") or ""
+              photo = ""
+              if msg.get("photo"):
+                  best = max(msg["photo"], key=lambda p: p.get("file_size") or 0)
+                  photo = download_photo(best.get("file_id", ""),
+                                         "%s_%s_%s.jpg" % (cid.replace("-", "m"), rec_id, src))
+              v = msg.get("video")
+
+              feed["posts"].append({
+                  "chat": cid,
+                  "id": rec_id,
+                  "topic": msg.get("message_thread_id") or 0,
+                  "date": datetime.datetime.utcfromtimestamp(rec_date).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "text": text,
+                  "photo": photo,
+                  "has_video": bool(v),
+                  "dur": (v or {}).get("duration", 0),
+                  "src": src,
+              })
+              added += 1
+
+          feed["offset"] = new_offset
+          feed["updated"] = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+          # cap history; the group is text-heavy and small
+          if len(feed["posts"]) > 8000:
+              feed["posts"] = feed["posts"][-8000:]
+
+          with open(FEED, "w", encoding="utf-8") as f:
+              json.dump(feed, f, ensure_ascii=False, separators=(",", ":"))
+          print("updates=%d added=%d held=%d total=%d pending=%d" % (
+              len(updates), added, held, len(feed["posts"]), len(feed["pending"])))
+          PYEOF
+
+      - name: Commit feed
+        run: |
+          git config user.name "mishkat-feed-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add feed.json files/
+          git diff --cached --quiet || git commit -m "feed update"
+          git push
