@@ -12,10 +12,17 @@
     background: #f7f4ee; color: #1f2a24; line-height: 1.9;
   }
   header {
-    background: #14532d; color: #fff; padding: 18px 16px 14px; text-align: center;
+    background: #14532d; color: #fff; padding: 18px 16px 0; text-align: center;
   }
   header h1 { margin: 0; font-size: 1.35rem; }
-  header p { margin: 4px 0 0; font-size: .85rem; opacity: .85; }
+  header p { margin: 4px 0 12px; font-size: .85rem; opacity: .85; }
+  .tabs { display: flex; }
+  .tabs button {
+    flex: 1; padding: 10px 0; font-family: inherit; font-size: 1rem; cursor: pointer;
+    background: transparent; color: #cfe3d4; border: none;
+    border-bottom: 3px solid transparent;
+  }
+  .tabs button.on { color: #fff; border-bottom-color: #d4af37; font-weight: bold; }
   .bar {
     position: sticky; top: 0; z-index: 5; background: #f7f4ee;
     padding: 10px 14px; border-bottom: 1px solid #e2dccb;
@@ -35,6 +42,7 @@
     padding: 10px 14px; margin: 8px 0; font-size: 1.02rem; white-space: pre-wrap;
   }
   .card .d { display: block; font-size: .75rem; color: #a1905e; margin-top: 6px; }
+  .card a { color: #14532d; }
   .empty { text-align: center; color: #8a7c52; margin-top: 40px; }
   #err { text-align: center; color: #9b2226; margin-top: 40px; display: none; }
 </style>
@@ -43,6 +51,10 @@
 <header>
   <h1>موسوعة مشكاة العلم</h1>
   <p>المحتوى المستورَد حتى الآن — معاينة مباشرة من الأرشيف</p>
+  <div class="tabs">
+    <button id="tabA" class="on" type="button">الأذكار</button>
+    <button id="tabF" type="button">الفتاوى</button>
+  </div>
 </header>
 <div class="bar"><input id="q" type="search" placeholder="ابحث في الأذكار والنصوص…"></div>
 <main id="m"><p class="empty">جارٍ التحميل…</p></main>
@@ -66,69 +78,120 @@ function isAdhkar(p) {
   return tn.includes("أذكار") || tn.includes("اذكار") || head.includes("أذكار") || head.includes("اذكار");
 }
 
-fetch("feed.json", {cache: "no-store"}).then(r => {
-  if (!r.ok) throw 0;
-  return r.json();
-}).then(d => {
-  // skip junk (no Arabic, no media) and drop texts sent twice (keep first)
-  const seen = new Set(), posts = [];
-  for (const p of (d.posts || [])) {
-    if (!p.text || !hasArabic(p.text)) continue;
-    const k = norm(p.text);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    posts.push(p);
-  }
-  const groups = new Map(KINDS.map(k => [k, []]));
-  const other = [];
-  for (const p of posts) {
-    if (isAdhkar(p)) groups.get(KINDS.includes(p.tname) ? p.tname : adhkarKind(p.text)).push(p);
-    else other.push(p);
-  }
-  for (const g of groups.values()) g.sort((a, b) => a.id - b.id);
-  other.sort((a, b) => b.id - a.id);
-
-  const m = document.getElementById("m");
-  m.innerHTML = "";
-  if (!posts.length) { m.innerHTML = '<p class="empty">لا يوجد محتوى بعد.</p>'; return; }
-  for (const k of KINDS) {
-    const g = groups.get(k);
-    if (!g.length) continue;
-    const h = document.createElement("h2");
-    h.innerHTML = k + ' <span class="n">(' + ar(g.length) + ")</span>";
-    m.appendChild(h);
-    for (const p of g) m.appendChild(card(p));
-  }
-  if (other.length) {
-    const h = document.createElement("h2");
-    h.innerHTML = 'منشورات أخرى <span class="n">(' + ar(other.length) + ")</span>";
-    m.appendChild(h);
-    for (const p of other) m.appendChild(card(p));
-  }
-}).catch(() => {
-  document.getElementById("m").innerHTML = "";
-  document.getElementById("err").style.display = "block";
-});
-
-function card(p) {
+const m = document.getElementById("m");
+function card(text, foot) {
   const c = document.createElement("div");
   c.className = "card";
-  c.dataset.t = norm(p.text);
-  c.textContent = p.text;
-  const d = document.createElement("span");
-  d.className = "d";
-  d.setAttribute("dir", "ltr");
-  d.textContent = (p.date || "").slice(0, 10).replace(/\d/g, ch => AR[ch]);
-  c.appendChild(d);
+  c.dataset.t = norm(text);
+  c.textContent = text;
+  if (foot) {
+    const d = document.createElement("span");
+    d.className = "d";
+    d.setAttribute("dir", "ltr");
+    d.textContent = foot;
+    c.appendChild(d);
+  }
   return c;
 }
 
+let fatwaPosts = null;
+
+function loadAdhkar() {
+  return fetch("feed.json", {cache: "no-store"}).then(r => {
+    if (!r.ok) throw 0;
+    return r.json();
+  }).then(d => {
+    // skip junk (no Arabic, no media) and drop texts sent twice (keep first)
+    const seen = new Set(), posts = [];
+    for (const p of (d.posts || [])) {
+      if (!p.text || !hasArabic(p.text)) continue;
+      const k = norm(p.text);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      posts.push(p);
+    }
+    const groups = new Map(KINDS.map(k => [k, []]));
+    const other = [];
+    for (const p of posts) {
+      if (isAdhkar(p)) groups.get(KINDS.includes(p.tname) ? p.tname : adhkarKind(p.text)).push(p);
+      else other.push(p);
+    }
+    for (const g of groups.values()) g.sort((a, b) => a.id - b.id);
+    other.sort((a, b) => b.id - a.id);
+
+    m.innerHTML = "";
+    if (!posts.length) { m.innerHTML = '<p class="empty">لا يوجد محتوى بعد.</p>'; return; }
+    for (const k of KINDS) {
+      const g = groups.get(k);
+      if (!g.length) continue;
+      const h = document.createElement("h2");
+      h.innerHTML = k + ' <span class="n">(' + ar(g.length) + ")</span>";
+      m.appendChild(h);
+      for (const p of g) m.appendChild(card(p.text, (p.date || "").slice(0, 10).replace(/\d/g, ch => AR[ch])));
+    }
+    if (other.length) {
+      const h = document.createElement("h2");
+      h.innerHTML = 'منشورات أخرى <span class="n">(' + ar(other.length) + ")</span>";
+      m.appendChild(h);
+      for (const p of other) m.appendChild(card(p.text, (p.date || "").slice(0, 10).replace(/\d/g, ch => AR[ch])));
+    }
+  });
+}
+
+function renderFatwa(posts) {
+  m.innerHTML = "";
+  document.getElementById("tabF").textContent = "الفتاوى (" + ar(posts.length) + ")";
+  if (!posts.length) { m.innerHTML = '<p class="empty">لا يوجد محتوى بعد.</p>'; return; }
+  for (const p of posts) {
+    const c = card(p.text, "");
+    const d = document.createElement("span");
+    d.className = "d";
+    let note = "";
+    if (p.kind === "voice") note = "مقطع صوتي — ";
+    else if (p.kind === "video") note = "مقطع مرئي — ";
+    d.innerHTML = note + '<a href="https://t.me/BOT_9_9_1/' + p.id + '" target="_blank" rel="noopener">المصدر</a>';
+    c.appendChild(d);
+    m.appendChild(c);
+  }
+}
+
+function loadFatwa() {
+  if (fatwaPosts) { renderFatwa(fatwaPosts); return Promise.resolve(); }
+  m.innerHTML = '<p class="empty">جارٍ تحميل الفتاوى…</p>';
+  return fetch("fatwa.json", {cache: "no-store"}).then(r => {
+    if (!r.ok) throw 0;
+    return r.json();
+  }).then(posts => {
+    fatwaPosts = posts;
+    renderFatwa(posts);
+  });
+}
+
+function fail() {
+  m.innerHTML = "";
+  document.getElementById("err").style.display = "block";
+}
+function show(t) {
+  document.getElementById("tabA").className = t === "a" ? "on" : "";
+  document.getElementById("tabF").className = t === "f" ? "on" : "";
+  document.getElementById("err").style.display = "none";
+  document.getElementById("q").value = "";
+  if (t === "a") {
+    m.innerHTML = '<p class="empty">جارٍ التحميل…</p>';
+    loadAdhkar().catch(fail);
+  } else {
+    loadFatwa().catch(fail);
+  }
+}
+document.getElementById("tabA").onclick = () => show("a");
+document.getElementById("tabF").onclick = () => show("f");
 document.getElementById("q").addEventListener("input", e => {
   const q = norm(e.target.value);
   document.querySelectorAll(".card").forEach(c => {
     c.style.display = !q || c.dataset.t.includes(q) ? "" : "none";
   });
 });
+loadAdhkar().catch(fail);
 </script>
 </body>
 </html>
