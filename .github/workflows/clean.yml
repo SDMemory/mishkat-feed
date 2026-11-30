@@ -1,0 +1,79 @@
+name: one-off-clean
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: clean fatwa.json
+        run: |
+          cat > /tmp/clean_step.py <<'PYEOF'
+          import json,re,sys
+          def norm(s):
+              s=re.sub(r'[ـ\s\xa0\u200b\u200f]','',s)
+              return s.replace('أ','ا').replace('إ','ا').replace('آ','ا')
+          STRONG=['مجموعرسائل','@bot_9_9','قناةالصندوق','مرئياتوبطائق','لارسالسوالك','رابطالقناةعلى','قناةالمقتطفات','صندوقالفتاوى','للاشتراكفيقناة']
+          SEP=set('-ـ—─═_➖·.*○🔸🔶➥\u200b\u200f')
+          KEYS=STRONG+['اضغطهنا','رابطالمجتمع','رابطالقناة','اشترك','اشتراك','وفقاللهالجميع','علىالوتساب','علىالواتس','الواتساب','للاستفسار','الدالعلىالخير','وانتظرالجواب','يرجىنشررابط','تلجرام','telegram','whatsapp','t.me/','chat.whatsapp.com','wa.me/','wsend.co']
+          LINK=re.compile(r'(t\.me/|whatsapp|wa\.me|wsend\.co|joinchat)')
+          GUARD=['﴿ السؤال','﴿ الجواب','📝','📖','🖊','السؤال:','الجواب:','الإجابة:','الاجــــابة','🔸','سائل يقول']
+          def is_sep(l):
+              s=norm(l).strip()
+              return s=='' or all(c in SEP for c in s)
+          def footerish(l):
+              nl=norm(l).lower()
+              if nl=='' or all(c in SEP for c in nl): return True
+              if any(k in nl for k in KEYS): return True
+              if not re.search(r'[؀-ۿa-z]', nl): return True
+              return False
+          def clean(text):
+              lines=text.split('\n'); cut=None
+              for i,l in enumerate(lines):
+                  nl=norm(l).lower()
+                  if not any(m in nl for m in STRONG): continue
+                  tail=lines[i:]; joined='\n'.join(tail)
+                  if all(footerish(x) for x in tail):
+                      cut=i; break
+                  nonf=[x for x in tail if not footerish(x)]
+                  if (not any(g in joined for g in GUARD)
+                      and any(LINK.search(x) for x in tail[:10])
+                      and all(len(norm(x))<60 for x in nonf)):
+                      cut=i; break
+              did=cut is not None
+              if did:
+                  while cut>0 and is_sep(lines[cut-1]): cut-=1
+                  lines=lines[:cut]
+              new=[]; frag=0
+              for l in lines:
+                  if 'مجموعرسائل' in norm(l):
+                      if new and is_sep(new[-1]): new.pop()
+                      frag+=1; continue
+                  new.append(l)
+              lines=new
+              while lines and is_sep(lines[-1]): lines.pop()
+              return '\n'.join(lines).rstrip(), did, frag
+          d=json.load(open('fatwa.json'))
+          out=[]; ncut=nfrag=nunt=0; dropped=[]
+          for p in d:
+              if 'انتظرالردفيهذهالقناة' in norm(p['text']): dropped.append((p['id'],'junk-moderation')); continue
+              txt,didcut,didfrag=clean(p['text'])
+              ncut+=didcut; nfrag+=1 if didfrag else 0
+              if not txt.strip(): dropped.append((p['id'],'pure-promo')); continue
+              if not didcut and not didfrag: nunt+=1
+              q=dict(p); q['text']=txt; out.append(q)
+          print('end-cut:',ncut,'frag:',nfrag,'untouched:',nunt,'dropped:',len(dropped),[x[0] for x in dropped])
+          json.dump(out,open('fatwa.json','w'),ensure_ascii=False,separators=(',',':'))
+          import os; print('bytes:',os.path.getsize('fatwa.json'),'posts:',len(out))
+
+          PYEOF
+          python3 /tmp/clean_step.py
+      - name: commit
+        run: |
+          git config user.name "mishkat-feed-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add fatwa.json
+          git commit -m "Remove channel footers from fatwa cards" || echo no-changes
+          git push
