@@ -41,6 +41,55 @@ jobs:
           feed.setdefault("pending", [])
           os.makedirs("files", exist_ok=True)
 
+          def has_arabic(t):
+              return any(('\u0600' <= c <= '\u06ff') or ('\u0750' <= c <= '\u077f') or
+                         ('\u08a0' <= c <= '\u08ff') or ('\ufb50' <= c <= '\ufeff') for c in t)
+
+          # drop noise already in the feed (separator lines, emoji-only posts, empty
+          # service posts): benefit content always carries Arabic letters or media
+          feed["posts"] = [p for p in feed["posts"]
+                           if has_arabic(p.get("text", "")) or p.get("photo") or p.get("has_video")]
+          # chats in ALLOWED no longer belong in the pending list
+          feed["pending"] = [c for c in feed["pending"] if str(c.get("chat")) not in ALLOWED]
+          # the app keys records by id alone, so ids must be unique across chats
+          used_ids = {p.get("id") for p in feed["posts"]}
+
+          def norm_text(t):
+              return " ".join((t or "").split())
+
+          # his DM is the ingestion channel: the same text re-sent (a batch forwarded
+          # twice) is the same post. Dedupe DM records by normalized text, keep first.
+          # Group posts are originals and never deduped by text.
+          seen_txt = set()
+          deduped = []
+          for p in feed["posts"]:
+              is_dm = not str(p.get("chat", "")).startswith("-")
+              k = norm_text(p.get("text", ""))
+              if is_dm and k:
+                  if k in seen_txt:
+                      continue
+                  seen_txt.add(k)
+              deduped.append(p)
+          feed["posts"] = deduped
+
+          # section detection for text posts (mirrors the app's rules): the marker is
+          # in the opening words; marker-less numbered items inherit the series
+          def detect_section(text):
+              head = (text or "")[:80]
+              if "أذكار" in head or "اذكار" in head:
+                  return "أذكار"
+              if "خطبة" in head or "خطب" in head:
+                  return "خطب"
+              if "الدرس" in head or "دروس" in head:
+                  return "دروس"
+              return ""
+
+          last_section = {}
+          for p in reversed(feed["posts"]):  # newest first: first hit wins
+              cid0 = str(p.get("chat", ""))
+              if cid0 not in last_section and p.get("tname"):
+                  last_section[cid0] = p["tname"]
+
           def api(method, **params):
               url = "https://api.telegram.org/bot%s/%s" % (TOKEN, method)
               data = urllib.parse.urlencode(params).encode()
@@ -105,19 +154,39 @@ jobs:
               src = "forward" if fo else "group"
               rec_id = fo.get("message_id") or msg.get("message_id")
               rec_date = fo.get("date") or msg.get("date", 0)
+              text = msg.get("text") or msg.get("caption") or ""
+              v = msg.get("video")
+
+              # separator lines / emoji-only posts / empty service posts are not
+              # benefit content: confirm the update and skip the record
+              if not has_arabic(text) and not msg.get("photo") and not v:
+                  continue
+
               key = (cid, rec_id, src)
               if key in seen_keys:
                   continue
               seen_keys.add(key)
+              is_dm = not cid.startswith("-")
+              nk = norm_text(text)
+              if is_dm and nk:
+                  if nk in seen_txt:
+                      continue  # same DM text already imported
+                  seen_txt.add(nk)
+              while rec_id in used_ids:
+                  rec_id += 10000000
+              used_ids.add(rec_id)
 
-              text = msg.get("text") or msg.get("caption") or ""
+              tname = detect_section(text)
+              if not tname:
+                  tname = last_section.get(cid, "")  # numbered series continuation
+              if tname:
+                  last_section[cid] = tname
+
               photo = ""
               if msg.get("photo"):
                   best = max(msg["photo"], key=lambda p: p.get("file_size") or 0)
                   photo = download_photo(best.get("file_id", ""),
                                          "%s_%s_%s.jpg" % (cid.replace("-", "m"), rec_id, src))
-              v = msg.get("video")
-
               feed["posts"].append({
                   "chat": cid,
                   "id": rec_id,
@@ -125,6 +194,7 @@ jobs:
                   "date": datetime.datetime.utcfromtimestamp(rec_date).strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "text": text,
                   "photo": photo,
+                  "tname": tname,
                   "has_video": bool(v),
                   "dur": (v or {}).get("duration", 0),
                   "src": src,
