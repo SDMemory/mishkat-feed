@@ -1,0 +1,28 @@
+name: Mirror public channel
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */6 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: channel-mirror
+  cancel-in-progress: false
+jobs:
+  channel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: python .github/scripts/scrape_channel.py
+      - name: Save channel mirror
+        run: |
+          git config user.name 'mishkat-feed-bot'
+          git config user.email 'actions@users.noreply.github.com'
+          git add channel.json
+          git diff --cached --quiet && exit 0
+          git commit -m 'channel mirror update'
+          git pull --rebase origin main
+          git push
