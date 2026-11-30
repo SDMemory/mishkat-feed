@@ -1,0 +1,16 @@
+name: one-off-rename
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  rename:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git config user.name "mishkat-feed-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git mv 2-fatwa.json fatwa.json
+          git commit -m "rename to fatwa.json"
+          git push
