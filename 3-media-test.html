@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>اختبار وصول الفيديو</title>
+<style>
+  body { font-family: sans-serif; background: #111; color: #eee; padding: 18px; font-size: 24px; line-height: 2; }
+  .ok { color: #7fd77f; }
+  .bad { color: #f08080; }
+  .warn { color: #f0d080; }
+  video { width: 100%; background: #000; margin-top: 14px; }
+  hr { border-color: #333; }
+</style>
+</head>
+<body>
+<div id="line1">١) جارٍ طلب ملف الفيديو…</div>
+<div id="line2"></div>
+<div id="line3"></div>
+<hr>
+<div>٢) المشغّل المباشر (اضغط زر التشغيل):</div>
+<video id="v" controls playsinline preload="auto" src="1-small-test.mp4"></video>
+<div id="line4" class="warn">حالة المشغّل: لم يبدأ بعد</div>
+<script>
+function ar(n){ return String(n).replace(/[0-9]/g, function(d){ return "٠١٢٣٤٥٦٧٨٩"[+d]; }); }
+var L1 = document.getElementById('line1'),
+    L2 = document.getElementById('line2'),
+    L3 = document.getElementById('line3'),
+    L4 = document.getElementById('line4'),
+    V  = document.getElementById('v');
+var received = 0, done = false, httpStatus = null, ctype = null;
+
+function paint(){
+  if (httpStatus === null) return;
+  var s = 'الاستجابة: ' + ar(httpStatus) + (ctype ? ' — النوع: ' + ctype : '');
+  L1.textContent = '١) ' + s;
+  L1.className = (httpStatus === 200 || httpStatus === 206) ? 'ok' : 'bad';
+  L2.textContent = 'البايتات المستلمة: ' + ar(received);
+  L2.className = received > 0 ? 'ok' : 'warn';
+}
+
+fetch('1-small-test.mp4').then(function(resp){
+  httpStatus = resp.status; ctype = resp.headers.get('content-type');
+  paint();
+  var reader = resp.body.getReader();
+  function pump(){
+    return reader.read().then(function(r){
+      if (r.done) { done = true; finish(); return; }
+      received += r.value.length;
+      paint();
+      return pump();
+    });
+  }
+  return pump();
+}).catch(function(e){
+  L3.textContent = 'فشل الطلب: ' + (e && e.message ? e.message : 'خطأ في الشبكة');
+  L3.className = 'bad';
+});
+
+function finish(){
+  if (received >= 313360) {
+    L3.textContent = 'اكتمل التنزيل كاملًا: ' + ar(received) + ' بايت — الشبكة توصّل الفيديو بنجاح.';
+    L3.className = 'ok';
+  } else {
+    L3.textContent = 'انتهى الطلب عند ' + ar(received) + ' بايت فقط من أصل ' + ar(313360) + '.';
+    L3.className = 'bad';
+  }
+}
+
+setTimeout(function(){
+  if (!done && received === 0) {
+    L3.textContent = 'مرّت ' + ar(25) + ' ثانية ولم يصل أي بايت من الفيديو — الشبكة تحجب ملفات الفيديو هنا.';
+    L3.className = 'bad';
+  } else if (!done) {
+    L3.textContent = 'التنزيل بطيء جدًا: وصل ' + ar(received) + ' بايت خلال ' + ar(25) + ' ثانية.';
+    L3.className = 'warn';
+  }
+}, 25000);
+
+['loadstart','progress','stalled','waiting','canplay','playing','ended'].forEach(function(ev){
+  V.addEventListener(ev, function(){
+    L4.textContent = 'حالة المشغّل: ' + ev + ' — جاهزية ' + ar(V.readyState) + ' من ' + ar(4);
+    L4.className = (ev === 'canplay' || ev === 'playing' || ev === 'ended') ? 'ok' : 'warn';
+  });
+});
+V.addEventListener('error', function(){
+  var code = V.error ? V.error.code : 0;
+  L4.textContent = 'حالة المشغّل: خطأ رقم ' + ar(code) + ' (٢ = شبكة، ٣ = فك الترميز، ٤ = المصدر مرفوض)';
+  L4.className = 'bad';
+});
+</script>
+</body>
+</html>
