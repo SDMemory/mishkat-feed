@@ -17,6 +17,8 @@ jobs:
         with:
           python-version: '3.x'
       - run: python .github/scripts/scrape_channel.py
+        env:
+          MIRROR_PAT: ${{ secrets.MIRROR_PAT }}
       - name: Save channel mirror
         run: |
           git config user.name 'mishkat-feed-bot'
